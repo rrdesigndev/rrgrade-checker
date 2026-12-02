@@ -7,9 +7,11 @@
 <section class="welcome-row"><div><p class="eyebrow">DASHBOARD</p><h1>AI Checker</h1><p class="mute">Set the answer key, grade submissions with AI, and export the scores.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="logout-btn" onclick="location.href='https://rrdesigndev.github.io/rrgrade/admin.html'">← &nbsp;Dashboard</button><button id="lo" class="logout-btn">↪ &nbsp;Log Out</button></div></section>
 <div class="card"><div class="section-heading"><div><p class="eyebrow">SELECT</p><h2>Activity</h2></div><span class="step-chip">01 / ACTIVITY</span></div><select id="act"></select></div>
 <div class="card"><div class="section-heading"><div><p class="eyebrow">ANSWER KEY</p><h2>Exam Setup</h2></div><span class="step-chip">02 / SETUP</span></div>
-<div class="row" style="align-items:flex-start"><div style="flex:2;min-width:220px"><label>Subject<input id="subj" placeholder="e.g. Thermodynamics"></label></div><div style="flex:1;min-width:150px"><label>Number of questions<input id="nq" type="number" min="1" max="50" value="5"></label></div></div>
-<p class="mute" style="margin-top:4px">Maximum points per question</p><div id="qs"></div>
-<label>Answer key photos (professor's correct answers)<input id="kf" type="file" accept="image/*" multiple></label>
+<label>Grading type<select id="mode"><option value="solve">Problem-solving (answer key with final answers)</option><option value="essay">Essay / written work (rubric)</option></select></label>
+<div class="row" style="align-items:flex-start"><div style="flex:2;min-width:220px"><label>Subject<input id="subj" placeholder="e.g. Thermodynamics"></label></div><div style="flex:1;min-width:150px"><label><span id="nql">Number of questions</span><input id="nq" type="number" min="1" max="50" value="5"></label></div></div>
+<div id="essbox" hidden><label>Essay prompt / what a good answer should include<textarea id="ins" rows="4" placeholder="e.g. Explain the first law of thermodynamics with one real-life example. A good answer defines energy conservation, gives a correct example, and concludes." style="font:inherit;width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:9px;padding:10px 13px;margin:5px 0 14px"></textarea></label></div>
+<p class="mute" style="margin-top:4px" id="qh">Maximum points per question</p><div id="qs"></div>
+<label><span id="kfl">Answer key photos (professor's correct answers)</span><input id="kf" type="file" accept="image/*" multiple></label>
 <div class="row"><button class="p" id="sv">Save exam</button><span class="mute" id="exinfo"></span></div></div>
 <div class="card"><div class="section-heading"><div><p class="eyebrow">RESULTS</p><h2>Grade &amp; Export</h2></div><span class="step-chip">03 / GRADING</span></div>
 <div class="row" style="margin-bottom:14px"><button class="p" id="go">Grade all ungraded</button><button id="re">Re-grade all</button><button id="ex">Export CSV</button><span class="mute" id="st"></span></div>
@@ -23,26 +25,35 @@ let EX=null,SUBS=[],GR={},busy=false;
 const squeeze=f=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>{const s=Math.min(1,1600/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*s;c.height=i.height*s;c.getContext('2d').drawImage(i,0,0,c.width,c.height);c.toBlob(ok,'image/jpeg',.8)};i.onerror=no;i.src=URL.createObjectURL(f)});
 async function init(){const{data:{session}}=await db.auth.getSession();$('login').hidden=!!session;$('app').hidden=!session;if(!session)return;
  const{data}=await db.from('activities').select('id,title,section,created_at').order('created_at',{ascending:false});
- $('act').innerHTML=(data||[]).map(a=>`<option value="${a.id}">${esc(a.title)}${a.section?' – '+esc(a.section):''}</option>`).join('');drawQs();loadAct()}
+ $('act').innerHTML=(data||[]).map(a=>`<option value="${a.id}">${esc(a.title)}${a.section?' – '+esc(a.section):''}</option>`).join('');applyMode();loadAct()}
 $('li').onclick=async()=>{const{error}=await db.auth.signInWithPassword({email:$('em').value,password:$('pw').value});error?alert('Incorrect email or password.'):init()};
 $('lo').onclick=async()=>{await db.auth.signOut();init()};
-function drawQs(){const n=+$('nq').value||1,old=(EX?EX.questions:[]);$('qs').innerHTML=Array.from({length:n},(_,i)=>`<label>Q${i+1} max <input data-q="${i+1}" type="number" min="0" step="0.5" value="${old[i]?.max??5}"></label>`).join('')}
+const isEssay=()=>$('mode').value==='essay';
+const ql=q=>esc(q.label||('Q'+q.n));
+const DEF_CRIT=['Content & ideas','Organization','Grammar & clarity','Use of evidence','Conclusion'];
+function drawQs(){const n=+$('nq').value||1,old=(EX?EX.questions:[]),es=isEssay();
+ $('qs').innerHTML=Array.from({length:n},(_,i)=>es?`<label>Criterion ${i+1}<input data-l="${i+1}" placeholder="e.g. ${esc(DEF_CRIT[i%5])}" value="${esc(old[i]?.label??DEF_CRIT[i]??'')}"><small class="mute">Max points</small><input data-q="${i+1}" type="number" min="0" step="0.5" value="${old[i]?.max??5}"></label>`:`<label>Q${i+1} max <input data-q="${i+1}" type="number" min="0" step="0.5" value="${old[i]?.max??5}"></label>`).join('')}
+function applyMode(){const es=isEssay();$('essbox').hidden=!es;
+ $('nql').textContent=es?'Number of rubric criteria':'Number of questions';
+ $('qh').textContent=es?'Rubric: criterion name and maximum points':'Maximum points per question';
+ $('kfl').textContent=es?'Model answer / reference photos (optional)':"Answer key photos (professor's correct answers)";drawQs()}
 $('nq').onchange=drawQs;
+$('mode').onchange=()=>{$('nq').value=isEssay()?3:5;applyMode()};
 async function loadAct(){const id=$('act').value;if(!id)return;
  const{data:e}=await db.from('exams').select('*').eq('activity_id',id).order('created_at',{ascending:false}).limit(1);EX=e&&e[0]||null;
- if(EX){$('subj').value=EX.subject;$('nq').value=EX.questions.length;drawQs();$('exinfo').textContent=`Saved: ${EX.questions.length} questions, ${EX.questions.reduce((a,q)=>a+q.max,0)} pts, ${EX.key_files.length} key photo(s)`}else{$('exinfo').textContent='No exam saved yet.'}
+ if(EX){$('mode').value=EX.mode||'solve';$('ins').value=EX.instructions||'';$('subj').value=EX.subject;$('nq').value=EX.questions.length;applyMode();$('exinfo').textContent=`Saved (${isEssay()?'essay':'problem-solving'}): ${EX.questions.length} ${isEssay()?'criteria':'questions'}, ${EX.questions.reduce((a,q)=>a+q.max,0)} pts, ${EX.key_files.length} key photo(s)`}else{$('mode').value='solve';$('ins').value='';applyMode();$('exinfo').textContent='No exam saved yet.'}
  await loadRows()}
 $('act').onchange=loadAct;
-$('sv').onclick=async()=>{const id=$('act').value;if(!id)return;const qs=[...$('qs').querySelectorAll('input')].map(i=>({n:+i.dataset.q,max:+i.value||0}));
- let files=EX?EX.key_files:[];const fl=[...$('kf').files];if(!files.length&&!fl.length)return alert('Upload the answer key photo(s).');
+$('sv').onclick=async()=>{const id=$('act').value;if(!id)return;const es=isEssay(),qs=[...$('qs').querySelectorAll('input[data-q]')].map(i=>{const n=+i.dataset.q,o={n,max:+i.value||0};if(es){const l=$('qs').querySelector(`input[data-l="${n}"]`);o.label=(l&&l.value.trim())||('Criterion '+n)}return o});
+ let files=EX?EX.key_files:[];const fl=[...$('kf').files];if(!es&&!files.length&&!fl.length)return alert('Upload the answer key photo(s).');if(es&&!$('ins').value.trim()&&!files.length&&!fl.length)return alert('Enter the essay prompt / expectations, or upload a model answer.');
  $('sv').disabled=true;try{if(fl.length){files=[];for(const f of fl){const p=`keys/${id}/${Date.now()}_${files.length}.jpg`;const{error}=await B.upload(p,await squeeze(f),{contentType:'image/jpeg'});if(error)throw error;files.push(p)}}
- const row={activity_id:id,subject:$('subj').value.trim(),questions:qs,key_files:files};
+ const row={activity_id:id,subject:$('subj').value.trim(),questions:qs,key_files:files,mode:$('mode').value,instructions:$('ins').value.trim()};
  const{data,error}=EX?await db.from('exams').update(row).eq('id',EX.id).select().single():await db.from('exams').insert(row).select().single();if(error)throw error;EX=data;$('kf').value='';
  $('exinfo').textContent='Saved.';await loadRows()}catch(e){alert('Error: '+(e.message||e))}$('sv').disabled=false};
 async function loadRows(){const id=$('act').value;const{data:s}=await db.from('submissions').select('id,student_name,section,files,created_at').eq('activity_id',id);SUBS=(s||[]).sort((a,b)=>(a.section||'').localeCompare(b.section||'')||a.student_name.localeCompare(b.student_name));
  GR={};if(EX){const{data:g}=await db.from('grades').select('*').eq('exam_id',EX.id);(g||[]).forEach(x=>GR[x.submission_id]=x)}render()}
 function render(){const Q=EX?EX.questions:[],max=Q.reduce((a,q)=>a+q.max,0);
- $('tb').innerHTML=`<tr><th>#</th><th>Name</th><th>Year &amp; Section</th>${Q.map(q=>`<th>Q${q.n}<br><small>/${q.max}</small></th>`).join('')}<th>Total<br><small>/${max}</small></th><th>Conf.</th><th>Notes</th><th></th></tr>`+
+ $('tb').innerHTML=`<tr><th>#</th><th>Name</th><th>Year &amp; Section</th>${Q.map(q=>`<th>${ql(q)}<br><small>/${q.max}</small></th>`).join('')}<th>Total<br><small>/${max}</small></th><th>Conf.</th><th>Notes</th><th></th></tr>`+
  SUBS.map((s,i)=>{const g=GR[s.id];return`<tr class="${g&&g.confidence==='low'?'warn':''}"><td>${i+1}</td><td>${esc(s.student_name)}</td><td>${esc(s.section)}</td>${Q.map(q=>`<td>${g?g.scores[q.n]:''}</td>`).join('')}<td><b>${g?g.total:'–'}</b></td><td>${g?`<span class="tag">${esc(g.confidence)}</span>`:''}</td><td class="n">${g?esc(g.notes):''}</td><td><button class="s" onclick="view('${s.id}')">Photos</button>${g&&g.confidence!=='high'?` <button class="s" onclick="run(['${s.id}'],true)">Re-check</button>`:''}</td></tr>`}).join('')}
 window.view=async id=>{const s=SUBS.find(x=>x.id===id);const{data}=await B.createSignedUrls(s.files,3600);const m=$('modal');m.innerHTML=`<div style="max-width:780px;margin:0 auto"><div class="row" style="justify-content:space-between;color:#fff;margin-bottom:12px"><strong>${esc(s.student_name)}</strong><button class="p" style="width:auto" onclick="this.closest('#modal').hidden=true">Close</button></div>`+(data||[]).map(d=>`<img src="${d.signedUrl}" style="max-width:100%;display:block;margin:0 auto 12px;border-radius:12px">`).join('')+'</div>';m.hidden=false};
 async function run(ids,strong){if(busy)return;if(!EX)return alert('Save the exam first.');busy=true;let done=0;
@@ -56,7 +67,7 @@ window.run=run;
 $('go').onclick=()=>run(SUBS.filter(s=>!GR[s.id]).map(s=>s.id));
 $('re').onclick=()=>{if(confirm('Re-grade everyone?'))run(SUBS.map(s=>s.id))};
 $('ex').onclick=()=>{if(!EX)return;const Q=EX.questions,q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
- const rows=[['Student Name','Year & Section','Subject',...Q.map(x=>'Q'+x.n+' (/'+x.max+')'),'Total (/'+Q.reduce((a,x)=>a+x.max,0)+')','Confidence','Notes']];
+ const rows=[['Student Name','Year & Section','Subject',...Q.map(x=>(x.label||'Q'+x.n)+' (/'+x.max+')'),'Total (/'+Q.reduce((a,x)=>a+x.max,0)+')','Confidence','Notes']];
  SUBS.forEach(s=>{const g=GR[s.id];rows.push([s.student_name,s.section,EX.subject,...Q.map(x=>g?g.scores[x.n]:''),g?g.total:'',g?g.confidence:'',g?g.notes:''])});
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'}));a.download='grades.csv';a.click()};
 init();
