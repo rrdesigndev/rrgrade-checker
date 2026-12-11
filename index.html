@@ -5,7 +5,7 @@
 <div id="login" class="card login-card" hidden><div class="brand"><span class="brand-mark">R</span><div><strong>RR Grade</strong><small>AI Checker</small></div></div><p class="eyebrow">ADMINISTRATOR ACCESS</p><h1>Welcome back</h1><p class="mute">Sign in to grade student submissions.</p><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password"><button class="p" id="li">Sign In</button></div>
 <div id="app" hidden><header class="topbar"><div class="brand"><span class="brand-mark">R</span><div><strong>RR Grade</strong><small>AI Checker</small></div></div><span class="topbar-caption">Instructor workspace</span></header>
 <section class="welcome-row"><div><p class="eyebrow">DASHBOARD</p><h1>AI Checker</h1><p class="mute">Set the answer key, grade submissions with AI, and export the scores.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="logout-btn" onclick="location.href='https://rrdesigndev.github.io/rrgrade/admin.html'">← &nbsp;Dashboard</button><button id="lo" class="logout-btn">↪ &nbsp;Log Out</button></div></section>
-<div class="card"><div class="section-heading"><div><p class="eyebrow">SELECT</p><h2>Activity</h2></div><span class="step-chip">01 / ACTIVITY</span></div><select id="act"></select></div>
+<div class="card"><div class="section-heading"><div><p class="eyebrow">SELECT</p><h2>Activity</h2></div><span class="step-chip">01 / ACTIVITY</span></div><div class="row" style="align-items:flex-start"><div style="flex:1;min-width:160px"><label>Section<select id="sec"></select></label></div><div style="flex:2;min-width:220px"><label>Activity<select id="act"></select></label></div></div></div>
 <div class="card"><div class="section-heading"><div><p class="eyebrow">ANSWER KEY</p><h2>Exam Setup</h2></div><span class="step-chip">02 / SETUP</span></div>
 <label>Grading type<select id="mode"><option value="solve">Problem-solving (answer key with final answers)</option><option value="essay">Essay / written work (rubric)</option></select></label>
 <div class="row" style="align-items:flex-start"><div style="flex:2;min-width:220px"><label>Subject<input id="subj" placeholder="e.g. Thermodynamics"></label></div><div style="flex:1;min-width:150px"><label><span id="nql">Number of questions</span><input id="nq" type="number" min="1" max="50" value="5"></label></div></div>
@@ -15,17 +15,23 @@
 <div class="row"><button class="p" id="sv">Save exam</button><span class="mute" id="exinfo"></span></div></div>
 <div class="card"><div class="section-heading"><div><p class="eyebrow">RESULTS</p><h2>Grade &amp; Export</h2></div><span class="step-chip">03 / GRADING</span></div>
 <div class="row" style="margin-bottom:14px"><button class="p" id="go">Grade all ungraded</button><button id="re">Re-grade all</button><button id="ex">Export CSV</button><span class="mute" id="st"></span></div>
+<p class="mute" id="sum"></p><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Search student name" style="flex:1;min-width:180px"><label style="margin:0;display:flex;align-items:center;gap:6px;width:auto"><input type="checkbox" id="lowf" style="width:auto;margin:0"> Needs review only</label></div>
 <div class="wrap"><table id="tb"></table></div></div></div>
 <div id="modal" class="modal-backdrop" hidden></div></main>
 <script>
 const db=supabase.createClient(CFG.url,CFG.key),$=i=>document.getElementById(i),B=db.storage.from('uploads');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-let EX=null,SUBS=[],GR={},busy=false;
+let EX=null,SUBS=[],GR={},busy=false,ACTS=[],CNT={};
+const nk=s=>(s||'').toLowerCase().replace(/[^a-z0-9]/g,''),ak=a=>nk(a.section)||'_none';
+function groups(){const g=new Map();ACTS.forEach(a=>{const k=ak(a);if(!g.has(k))g.set(k,{label:(a.section||'').trim()||'No Section',items:[]});g.get(k).items.push(a)});return g}
+function fillSec(){const keep=$('sec').value,g=groups();$('sec').innerHTML=[...g].map(([k,f])=>`<option value="${k}">${esc(f.label)} (${f.items.length})</option>`).join('');if(keep&&g.has(keep))$('sec').value=keep}
+function fillAct(){const f=groups().get($('sec').value),dt=d=>new Date(d).toLocaleDateString('en-PH',{month:'short',day:'numeric',timeZone:'Asia/Manila'});$('act').innerHTML=(f?f.items:[]).map(a=>`<option value="${a.id}">${esc(a.title)} \u00b7 ${dt(a.created_at)} \u00b7 ${CNT[a.id]||0} submission${CNT[a.id]==1?'':'s'}</option>`).join('')}
 const squeeze=f=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>{const s=Math.min(1,1600/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*s;c.height=i.height*s;c.getContext('2d').drawImage(i,0,0,c.width,c.height);c.toBlob(ok,'image/jpeg',.8)};i.onerror=no;i.src=URL.createObjectURL(f)});
 async function init(){const{data:{session}}=await db.auth.getSession();$('login').hidden=!!session;$('app').hidden=!session;if(!session)return;
- const{data}=await db.from('activities').select('id,title,section,created_at').order('created_at',{ascending:false});
- $('act').innerHTML=(data||[]).map(a=>`<option value="${a.id}">${esc(a.title)}${a.section?' – '+esc(a.section):''}</option>`).join('');applyMode();loadAct()}
+ const{data}=await db.from('activities').select('id,title,section,created_at').order('created_at',{ascending:false});ACTS=data||[];CNT={};
+ for(let f=0;;f+=1000){const{data:r}=await db.from('submissions').select('activity_id').order('id').range(f,f+999);(r||[]).forEach(x=>CNT[x.activity_id]=(CNT[x.activity_id]||0)+1);if(!r||r.length<1000)break}
+ fillSec();fillAct();applyMode();loadAct()}
 $('li').onclick=async()=>{const{error}=await db.auth.signInWithPassword({email:$('em').value,password:$('pw').value});error?alert('Incorrect email or password.'):init()};
 $('lo').onclick=async()=>{await db.auth.signOut();init()};
 const isEssay=()=>$('mode').value==='essay';
@@ -43,7 +49,8 @@ async function loadAct(){const id=$('act').value;if(!id)return;
  const{data:e}=await db.from('exams').select('*').eq('activity_id',id).order('created_at',{ascending:false}).limit(1);EX=e&&e[0]||null;
  if(EX){$('mode').value=EX.mode||'solve';$('ins').value=EX.instructions||'';$('subj').value=EX.subject;$('nq').value=EX.questions.length;applyMode();$('exinfo').textContent=`Saved (${isEssay()?'essay':'problem-solving'}): ${EX.questions.length} ${isEssay()?'criteria':'questions'}, ${EX.questions.reduce((a,q)=>a+q.max,0)} pts, ${EX.key_files.length} key photo(s)`}else{$('mode').value='solve';$('ins').value='';applyMode();$('exinfo').textContent='No exam saved yet.'}
  await loadRows()}
-$('act').onchange=loadAct;
+const rs=()=>{$('q').value='';$('lowf').checked=false};
+$('sec').onchange=()=>{fillAct();rs();loadAct()};$('act').onchange=()=>{rs();loadAct()};$('q').oninput=()=>render();$('lowf').onchange=()=>render();
 $('sv').onclick=async()=>{const id=$('act').value;if(!id)return;const es=isEssay(),qs=[...$('qs').querySelectorAll('input[data-q]')].map(i=>{const n=+i.dataset.q,o={n,max:+i.value||0};if(es){const l=$('qs').querySelector(`input[data-l="${n}"]`);o.label=(l&&l.value.trim())||('Criterion '+n)}return o});
  let files=EX?EX.key_files:[];const fl=[...$('kf').files];if(!es&&!files.length&&!fl.length)return alert('Upload the answer key photo(s).');if(es&&!$('ins').value.trim()&&!files.length&&!fl.length)return alert('Enter the essay prompt / expectations, or upload a model answer.');
  $('sv').disabled=true;try{if(fl.length){files=[];for(const f of fl){const p=`keys/${id}/${Date.now()}_${files.length}.jpg`;const{error}=await B.upload(p,await squeeze(f),{contentType:'image/jpeg'});if(error)throw error;files.push(p)}}
@@ -54,7 +61,9 @@ async function loadRows(){const id=$('act').value;const{data:s}=await db.from('s
  GR={};if(EX){const{data:g}=await db.from('grades').select('*').eq('exam_id',EX.id);(g||[]).forEach(x=>GR[x.submission_id]=x)}render()}
 function render(){const Q=EX?EX.questions:[],max=Q.reduce((a,q)=>a+q.max,0);
  $('tb').innerHTML=`<tr><th>#</th><th>Name</th><th>Year &amp; Section</th>${Q.map(q=>`<th>${ql(q)}<br><small>/${q.max}</small></th>`).join('')}<th>Total<br><small>/${max}</small></th><th>Conf.</th><th>Notes</th><th></th></tr>`+
- SUBS.map((s,i)=>{const g=GR[s.id];return`<tr class="${g&&g.confidence==='low'?'warn':''}"><td>${i+1}</td><td>${esc(s.student_name)}</td><td>${esc(s.section)}</td>${Q.map(q=>`<td>${g?g.scores[q.n]:''}</td>`).join('')}<td><b>${g?g.total:'–'}</b></td><td>${g?`<span class="tag">${esc(g.confidence)}</span>`:''}</td><td class="n">${g?esc(g.notes):''}</td><td><button class="s" onclick="view('${s.id}')">Photos</button>${g&&g.confidence!=='high'?` <button class="s" onclick="run(['${s.id}'],true)">Re-check</button>`:''}</td></tr>`}).join('')}
+ SUBS.map((s,i)=>{const g=GR[s.id];if(!match(s,g))return'';return`<tr class="${g&&g.confidence==='low'?'warn':''}"><td>${i+1}</td><td>${esc(s.student_name)}</td><td>${esc(s.section)}</td>${Q.map(q=>`<td>${g?g.scores[q.n]:''}</td>`).join('')}<td><b>${g?g.total:'–'}</b></td><td>${g?`<span class="tag">${esc(g.confidence)}</span>`:''}</td><td class="n">${g?esc(g.notes):''}</td><td><button class="s" onclick="view('${s.id}')">Photos</button>${g&&g.confidence!=='high'?` <button class="s" onclick="run(['${s.id}'],true)">Re-check</button>`:''}</td></tr>`}).join('');sm()}
+const match=(s,g)=>{const q=$('q').value.trim().toLowerCase();if(q&&!s.student_name.toLowerCase().includes(q))return false;if($('lowf').checked&&!(g&&g.confidence!=='high'))return false;return true};
+const sm=()=>{const gd=SUBS.filter(s=>GR[s.id]).length,lw=SUBS.filter(s=>GR[s.id]&&GR[s.id].confidence!=='high').length;$('sum').textContent=EX?`Graded ${gd}/${SUBS.length} \u00b7 ${lw} need review`:`${SUBS.length} submission(s)`};
 window.view=async id=>{const s=SUBS.find(x=>x.id===id);const{data}=await B.createSignedUrls(s.files,3600);const m=$('modal');m.innerHTML=`<div style="max-width:780px;margin:0 auto"><div class="row" style="justify-content:space-between;color:#fff;margin-bottom:12px"><strong>${esc(s.student_name)}</strong><button class="p" style="width:auto" onclick="this.closest('#modal').hidden=true">Close</button></div>`+(data||[]).map(d=>`<img src="${d.signedUrl}" style="max-width:100%;display:block;margin:0 auto 12px;border-radius:12px">`).join('')+'</div>';m.hidden=false};
 async function run(ids,strong){if(busy)return;if(!EX)return alert('Save the exam first.');busy=true;let done=0;
  for(const id of ids){let ok=false;for(let t=0;t<3&&!ok;t++){$('st').textContent=`Grading ${done+1}/${ids.length}…${t?' (waiting for rate limit)':''}`;
